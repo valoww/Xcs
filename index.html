@@ -73,6 +73,20 @@
   .badge.zip { color: var(--warn); border-color: var(--warn); }
   .badge.text { color: var(--ok); }
   .badge.binary { color: var(--muted); }
+  .badge.xcs { color: #ff9f6c; border-color: #ff9f6c; }
+  .canvas-page { margin-bottom: 24px; }
+  .canvas-page h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+  .zoombar { display: flex; gap: 6px; margin: 0 0 8px; }
+  .svgwrap {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+  }
+  .svgwrap.dragging { cursor: grabbing; }
+  .svgwrap svg { display: block; width: 100%; height: auto; }
   #toolbar { margin-top: 14px; display: none; gap: 8px; flex-wrap: wrap; }
   button {
     background: var(--panel2);
@@ -232,7 +246,10 @@ function analyze(buffer) {
   } else if (text !== null) {
     const trimmed = text.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-      try { parsed = JSON.parse(trimmed); kind = "json"; } catch (e) { kind = "text"; }
+      try {
+        parsed = JSON.parse(trimmed);
+        kind = (parsed && Array.isArray(parsed.canvas) && (parsed.canvasId || parsed.xtool_trace_id)) ? "xcs" : "json";
+      } catch (e) { kind = "text"; }
     }
     if (kind !== "json" && trimmed.startsWith("<")) {
       try {
@@ -254,7 +271,7 @@ function humanSize(n) {
 
 function showInfo() {
   const a = current.analyze;
-  const labels = { xml: "XML", json: "JSON", zip: "Archive ZIP", text: "Texte", binary: "Binaire" };
+  const labels = { xml: "XML", json: "JSON", xcs: "Dessin XCS (xTool)", zip: "Archive ZIP", text: "Texte", binary: "Binaire" };
   infoEl.style.display = "block";
   infoEl.innerHTML =
     '<div class="row">' +
@@ -286,6 +303,10 @@ function render() {
     const pre = document.createElement("pre");
     pre.textContent = a.text !== null ? a.text : describeBinary(a.bytes);
     content.appendChild(pre);
+    return;
+  }
+  if (a.kind === "xcs") {
+    content.appendChild(buildXcs(a.parsed));
     return;
   }
   if (a.kind === "xml") {
@@ -511,6 +532,7 @@ function buildHex(bytes) {
 
 function formattedText() {
   const a = current.analyze;
+  if (a.kind === "xcs") return JSON.stringify(a.parsed, null, 2);
   if (a.kind === "xml") return serializeXml(a.parsed, 0).trimEnd();
   if (a.kind === "json") return JSON.stringify(a.parsed, null, 2);
   if (a.kind === "zip") return parseZipEntries(a.bytes).map(e => e.name + " (" + humanSize(e.usize) + ")").join("\n");
@@ -551,6 +573,211 @@ function downloadFormatted() {
   link.download = base + "-formaté." + ext;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function num(v, d) { return typeof v === "number" && isFinite(v) ? v : d; }
+
+function numToHex(n) {
+  if (typeof n !== "number" || !isFinite(n)) return "#000000";
+  return "#" + (Math.max(0, Math.min(0xFFFFFF, Math.round(n))) | 0x1000000).toString(16).slice(1);
+}
+
+function colorOf(v) {
+  if (typeof v === "string" && v.length > 0) return v;
+  if (typeof v === "number") return numToHex(v);
+  return "#000000";
+}
+
+function xcsCollectPages(data) {
+  const pages = [];
+  const canvases = Array.isArray(data.canvas) ? data.canvas : [];
+  canvases.forEach((page, pi) => {
+    const shapes = [];
+    const displays = page && Array.isArray(page.displays) ? page.displays : [];
+    displays.forEach(d => {
+      if (!d || typeof d !== "object") return;
+      if (typeof d.type === "string" && (d.dPath || d.type.toUpperCase() !== "GROUP")) shapes.push(d);
+      for (const key of Object.keys(d)) {
+        const v = d[key];
+        if (!Array.isArray(v)) continue;
+        for (const it of v) {
+          if (it && typeof it === "object" && typeof it.type === "string") shapes.push(it);
+        }
+      }
+    });
+    if (shapes.length) pages.push({ index: pi, shapes });
+  });
+  return pages;
+}
+
+function xcsItemFill(item) {
+  const wantFill = item.fill ? (item.fill.visible === true || item.isFill === true) : item.isFill === true;
+  if (!wantFill) return "none";
+  if (typeof item.fillColor === "string" && item.fillColor) return item.fillColor;
+  if (item.fill && typeof item.fill.color === "number") return numToHex(item.fill.color);
+  return "#000000";
+}
+
+function xcsItemStroke(item) {
+  const s = item.stroke || {};
+  if (s.visible === false) return "none";
+  return colorOf(item.lineColor !== undefined ? item.lineColor : s.color);
+}
+
+function xcsPathTransform(item) {
+  const tx = num(item.offsetX, null);
+  const ty = num(item.offsetY, null);
+  if (tx === null || ty === null) return null;
+  return "translate(" + tx + " " + ty + ")";
+}
+
+function xcsItemToSvg(item) {
+  const NS = "http://www.w3.org/2000/svg";
+  if (item.visible === false || item.visibleState === false) return null;
+  const x = num(item.x, num(item.offsetX, 0));
+  const y = num(item.y, num(item.offsetY, 0));
+  const w = num(item.width, 0);
+  const h = num(item.height, 0);
+  const fill = xcsItemFill(item);
+  const stroke = xcsItemStroke(item);
+  const sw = num(item.stroke && item.stroke.width, 1);
+  const angle = num(item.angle, 0);
+  const pivotX = x + w / 2;
+  const pivotY = y + h / 2;
+  const rotate = angle ? "rotate(" + angle + " " + pivotX + " " + pivotY + ")" : null;
+
+  if (typeof item.dPath === "string" && item.dPath.trim()) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", item.dPath);
+    const parts = [];
+    const tf = xcsPathTransform(item);
+    if (tf) parts.push(tf);
+    if (rotate) parts.push(rotate);
+    if (parts.length) p.setAttribute("transform", parts.join(" "));
+    p.setAttribute("fill", fill);
+    p.setAttribute("stroke", stroke);
+    p.setAttribute("stroke-width", sw);
+    p.setAttribute("fill-rule", item.fillRule || "nonzero");
+    return p;
+  }
+  const type = typeof item.type === "string" ? item.type.toUpperCase() : "";
+  if (type === "TEXT" && typeof item.text === "string") {
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", x);
+    t.setAttribute("y", y + Math.max(h, 12));
+    if (rotate) t.setAttribute("transform", rotate);
+    t.setAttribute("fill", fill === "none" ? "#000000" : fill);
+    t.setAttribute("font-size", Math.max(10, h));
+    t.textContent = item.text;
+    return t;
+  }
+  const r = document.createElementNS(NS, "rect");
+  r.setAttribute("x", x);
+  r.setAttribute("y", y);
+  r.setAttribute("width", Math.max(w, 8));
+  r.setAttribute("height", Math.max(h, 8));
+  if (rotate) r.setAttribute("transform", rotate);
+  r.setAttribute("fill", fill);
+  r.setAttribute("stroke", stroke === "none" ? "#cc4444" : stroke);
+  r.setAttribute("stroke-dasharray", "4 3");
+  r.setAttribute("stroke-width", 1);
+  const title = document.createElementNS(NS, "title");
+  title.textContent = "Type non rendu : " + item.type;
+  r.appendChild(title);
+  return r;
+}
+
+function buildXcs(data) {
+  const wrap = document.createElement("div");
+  const pages = xcsCollectPages(data);
+  if (!pages.length) {
+    wrap.innerHTML = '<p class="err">Fichier XCS reconnu, mais aucun élément dessinable trouvé.</p>';
+    return wrap;
+  }
+  const NS = "http://www.w3.org/2000/svg";
+  pages.forEach(page => {
+    const section = document.createElement("div");
+    section.className = "canvas-page";
+    const title = document.createElement("h3");
+    title.textContent = "Plan " + (page.index + 1) + " — " + page.shapes.length + " élément(s)";
+    section.appendChild(title);
+    const zoombar = document.createElement("div");
+    zoombar.className = "zoombar";
+    const btnOut = document.createElement("button");
+    btnOut.textContent = "− Zoom";
+    const btnIn = document.createElement("button");
+    btnIn.textContent = "+ Zoom";
+    const btnFit = document.createElement("button");
+    btnFit.textContent = "Ajuster";
+    zoombar.append(btnOut, btnIn, btnFit);
+    section.appendChild(zoombar);
+    const svgwrap = document.createElement("div");
+    svgwrap.className = "svgwrap";
+    const svg = document.createElementNS(NS, "svg");
+    svgwrap.appendChild(svg);
+    section.appendChild(svgwrap);
+    wrap.appendChild(section);
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const frag = document.createDocumentFragment();
+    const sorted = page.shapes.slice().sort((a, b) => num(a.zOrder, 0) - num(b.zOrder, 0));
+    for (const item of sorted) {
+      const el = xcsItemToSvg(item);
+      if (!el) continue;
+      frag.appendChild(el);
+      const x = num(item.x, num(item.offsetX, 0));
+      const y = num(item.y, num(item.offsetY, 0));
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + Math.max(num(item.width, 0), 10));
+      maxY = Math.max(maxY, y + Math.max(num(item.height, 0), 10));
+    }
+    if (minX === Infinity) { minX = 0; minY = 0; maxX = 100; maxY = 100; }
+    const pad = 10;
+    const fit = { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+    let vb = { x: fit.x, y: fit.y, w: fit.w, h: fit.h };
+    const applyVB = () => svg.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+    const bg = document.createElementNS(NS, "rect");
+    bg.setAttribute("x", fit.x);
+    bg.setAttribute("y", fit.y);
+    bg.setAttribute("width", fit.w);
+    bg.setAttribute("height", fit.h);
+    bg.setAttribute("fill", "#ffffff");
+    svg.appendChild(bg);
+    svg.appendChild(frag);
+    applyVB();
+
+    const zoom = f => {
+      const cx = vb.x + vb.w / 2;
+      const cy = vb.y + vb.h / 2;
+      vb.w *= f;
+      vb.h *= f;
+      vb.x = cx - vb.w / 2;
+      vb.y = cy - vb.h / 2;
+      applyVB();
+    };
+    btnIn.addEventListener("click", () => zoom(0.8));
+    btnOut.addEventListener("click", () => zoom(1.25));
+    btnFit.addEventListener("click", () => { vb = { x: fit.x, y: fit.y, w: fit.w, h: fit.h }; applyVB(); });
+
+    let drag = null;
+    svgwrap.addEventListener("pointerdown", e => {
+      drag = { px: e.clientX, py: e.clientY, vx: vb.x, vy: vb.y };
+      svgwrap.classList.add("dragging");
+      svgwrap.setPointerCapture(e.pointerId);
+    });
+    svgwrap.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const k = vb.w / Math.max(svgwrap.clientWidth, 1);
+      vb.x = drag.vx - (e.clientX - drag.px) * k;
+      vb.y = drag.vy - (e.clientY - drag.py) * k;
+      applyVB();
+    });
+    const endDrag = () => { drag = null; svgwrap.classList.remove("dragging"); };
+    svgwrap.addEventListener("pointerup", endDrag);
+    svgwrap.addEventListener("pointercancel", endDrag);
+  });
+  return wrap;
 }
 
 function flash(msg) {
