@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ouvreur de fichiers .xcs</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel2: #1d2130;
+    --border: #2a2f42;
+    --text: #e6e9f2;
+    --muted: #8b93ab;
+    --accent: #6c8cff;
+    --ok: #3fb96f;
+    --warn: #e0a53a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { color: var(--muted); font-size: 13px; }
+  main { flex: 1; padding: 20px; max-width: 1100px; width: 100%; margin: 0 auto; }
+  #dropzone {
+    border: 2px dashed var(--border);
+    border-radius: 12px;
+    padding: 42px 20px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  #dropzone.hover { border-color: var(--accent); background: var(--panel); color: var(--text); }
+  #dropzone strong { color: var(--text); }
+  #fileinput { display: none; }
+  #info {
+    display: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-top: 16px;
+  }
+  #info .row { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 6px; }
+  #info .kv { font-size: 14px; }
+  #info .kv b { color: var(--muted); font-weight: 600; margin-right: 6px; }
+  .badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+  }
+  .badge.xml { color: var(--ok); border-color: var(--ok); }
+  .badge.json { color: var(--accent); border-color: var(--accent); }
+  .badge.zip { color: var(--warn); border-color: var(--warn); }
+  .badge.text { color: var(--ok); }
+  .badge.binary { color: var(--muted); }
+  .badge.xcs { color: #ff9f6c; border-color: #ff9f6c; }
+  .canvas-page { margin-bottom: 24px; }
+  .canvas-page h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+  .zoombar { display: flex; gap: 6px; margin: 0 0 8px; }
+  .svgwrap {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #ffffff;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+  }
+  .svgwrap.dragging { cursor: grabbing; }
+  .svgwrap svg { display: block; width: 100%; height: auto; }
+  #toolbar { margin-top: 14px; display: none; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { border-color: var(--accent); color: var(--accent); }
+  #content {
+    margin-top: 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    overflow: auto;
+    max-height: 70vh;
+    font-size: 13px;
+  }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Consolas, "Courier New", monospace; line-height: 1.5; }
+  pre.hex { white-space: pre; }
+  .tree ul { list-style: none; margin: 0; padding-left: 20px; border-left: 1px dotted var(--border); }
+  .tree > ul { padding-left: 0; border-left: none; }
+  .tree li { padding: 1px 0; }
+  .toggle {
+    cursor: pointer;
+    color: var(--accent);
+    user-select: none;
+    display: inline-block;
+    width: 14px;
+  }
+  .collapsed > ul { display: none; }
+  .tag { color: #7fd0ff; }
+  .attr { color: #d3b574; }
+  .str { color: #9ad07f; }
+  .num { color: #e0a53a; }
+  .bool { color: #d78fe0; }
+  .null { color: var(--muted); }
+  .txt { color: var(--muted); font-style: italic; }
+  .entry { cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+  .entry:hover { background: var(--panel2); }
+  .entry.selected { background: var(--panel2); color: var(--accent); }
+  .err { color: #ff7b7b; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ouvreur de fichiers .xcs</h1>
+  <span>100 % local : aucun fichier n'est envoyé sur Internet</span>
+</header>
+<main>
+  <div id="dropzone">
+    <strong>Glisse un fichier .xcs ici</strong><br>
+    ou clique pour choisir un fichier
+  </div>
+  <input type="file" id="fileinput">
+  <div id="info"></div>
+  <div id="toolbar">
+    <button id="btn-tree" class="active">Arborescence</button>
+    <button id="btn-raw">Texte brut</button>
+    <button id="btn-hex">Hexadécimal</button>
+    <button id="btn-copy">Copier le contenu formaté</button>
+    <button id="btn-download">Télécharger le formaté</button>
+  </div>
+  <div id="content"></div>
+</main>
+<footer>Format inconnu ? L'outil détecte automatiquement XML, JSON, archive ZIP, texte ou binaire.</footer>
+
+<script>
+"use strict";
+
+const dropzone = document.getElementById("dropzone");
+const fileinput = document.getElementById("fileinput");
+const infoEl = document.getElementById("info");
+const toolbar = document.getElementById("toolbar");
+const content = document.getElementById("content");
+
+let current = null;
+let view = "tree";
+
+dropzone.addEventListener("click", () => fileinput.click());
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("hover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("hover"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropzone.classList.remove("hover");
+  if (e.dataTransfer.files.length) openFile(e.dataTransfer.files[0]);
+});
+fileinput.addEventListener("change", () => {
+  if (fileinput.files.length) openFile(fileinput.files[0]);
+  fileinput.value = "";
+});
+
+document.getElementById("btn-tree").addEventListener("click", () => setView("tree"));
+document.getElementById("btn-raw").addEventListener("click", () => setView("raw"));
+document.getElementById("btn-hex").addEventListener("click", () => setView("hex"));
+document.getElementById("btn-copy").addEventListener("click", copyFormatted);
+document.getElementById("btn-download").addEventListener("click", downloadFormatted);
+
+function setView(v) {
+  view = v;
+  ["btn-tree", "btn-raw", "btn-hex"].forEach(id => document.getElementById(id).classList.remove("active"));
+  document.getElementById("btn-" + (v === "tree" ? "tree" : v === "raw" ? "raw" : "hex")).classList.add("active");
+  render();
+}
+
+function openFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const buffer = reader.result;
+    current = { file, buffer, analyze: analyze(buffer) };
+    showInfo();
+    toolbar.style.display = "flex";
+    setView(view === "hex" || current.analyze.kind === "zip" && !current.analyze.text ? "tree" : view);
+  };
+  reader.onerror = () => showError("Impossible de lire le fichier.");
+  reader.readAsArrayBuffer(file);
+}
+
+function analyze(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const head = Array.from(bytes.slice(0, 4)).map(b => b.toString(16).padStart(2, "0")).join(" ");
+  let encoding = "binaire";
+  let text = null;
+
+  if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+    encoding = "UTF-8 (BOM)";
+  } else if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    encoding = "UTF-16 LE";
+  } else if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    encoding = "UTF-16 BE";
+  }
+
+  const sample = bytes.slice(0, 8192);
+  const nulCount = sample.reduce((n, b) => n + (b === 0 ? 1 : 0), 0);
+  const ctrlCount = sample.reduce((n, b) => n + ((b < 9 || (b > 13 && b < 32)) ? 1 : 0), 0);
+  const looksText = nulCount === 0 && ctrlCount / Math.max(sample.length, 1) < 0.05;
+
+  if (looksText) {
+    let decoderLabel = encoding === "UTF-16 LE" || encoding === "UTF-16 BE" ? encoding : "UTF-8";
+    text = new TextDecoder(encoding === "UTF-16 LE" ? "utf-16le" : encoding === "UTF-16 BE" ? "utf-16be" : "utf-8").decode(buffer);
+    if (encoding.startsWith("UTF-8") === false && encoding !== "binaire") {
+      encoding = decoderLabel;
+    } else if (encoding === "binaire") {
+      encoding = "texte (UTF-8 probable)";
+    }
+  }
+
+  let kind = "binary";
+  let parsed = null;
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) {
+    kind = "zip";
+  } else if (text !== null) {
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        parsed = JSON.parse(trimmed);
+        kind = (parsed && Array.isArray(parsed.canvas) && (parsed.canvasId || parsed.xtool_trace_id)) ? "xcs" : "json";
+      } catch (e) { kind = "text"; }
+    }
+    if (kind !== "json" && trimmed.startsWith("<")) {
+      try {
+        const doc = new DOMParser().parseFromString(trimmed, "application/xml");
+        if (!doc.querySelector("parsererror")) { parsed = doc.documentElement; kind = "xml"; }
+        else { kind = "text"; }
+      } catch (e) { kind = "text"; }
+    }
+    if (kind === "binary") kind = "text";
+  }
+  return { kind, parsed, text, encoding, head, bytes };
+}
+
+function humanSize(n) {
+  if (n < 1024) return n + " o";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " Ko";
+  return (n / 1048576).toFixed(2) + " Mo";
+}
+
+function showInfo() {
+  const a = current.analyze;
+  const labels = { xml: "XML", json: "JSON", xcs: "Dessin XCS (xTool)", zip: "Archive ZIP", text: "Texte", binary: "Binaire" };
+  infoEl.style.display = "block";
+  infoEl.innerHTML =
+    '<div class="row">' +
+      '<div class="kv"><b>Fichier</b>' + escapeHtml(current.file.name) + '</div>' +
+      '<div class="kv"><b>Taille</b>' + humanSize(current.file.size) + '</div>' +
+      '<div class="kv"><b>Type détecté</b><span class="badge ' + a.kind + '">' + labels[a.kind] + '</span></div>' +
+      '<div class="kv"><b>Encodage</b>' + escapeHtml(a.encoding) + '</div>' +
+      '<div class="kv"><b>Premiers octets</b><code>' + a.head + '</code></div>' +
+    '</div>';
+}
+
+function showError(msg) {
+  infoEl.style.display = "none";
+  toolbar.style.display = "none";
+  content.style.display = "block";
+  content.innerHTML = '<p class="err">' + escapeHtml(msg) + '</p>';
+}
+
+function render() {
+  if (!current) return;
+  content.style.display = "block";
+  const a = current.analyze;
+  content.innerHTML = "";
+  if (view === "hex") {
+    content.appendChild(buildHex(a.bytes));
+    return;
+  }
+  if (view === "raw") {
+    const pre = document.createElement("pre");
+    pre.textContent = a.text !== null ? a.text : describeBinary(a.bytes);
+    content.appendChild(pre);
+    return;
+  }
+  if (a.kind === "xcs") {
+    content.appendChild(buildXcs(a.parsed));
+    return;
+  }
+  if (a.kind === "xml") {
+    const tree = document.createElement("div");
+    tree.className = "tree";
+    tree.appendChild(xmlNode(a.parsed));
+    content.appendChild(tree);
+  } else if (a.kind === "json") {
+    const tree = document.createElement("div");
+    tree.className = "tree";
+    tree.appendChild(jsonNode(a.parsed, ""));
+    content.appendChild(tree);
+  } else if (a.kind === "zip") {
+    content.appendChild(buildZip(a.bytes));
+  } else if (a.kind === "text") {
+    const pre = document.createElement("pre");
+    pre.textContent = a.text;
+    content.appendChild(pre);
+  } else {
+    content.appendChild(buildBinarySummary(a.bytes));
+  }
+}
+
+function xmlNode(el) {
+  const li = document.createElement("li");
+  const head = document.createElement("span");
+  const hasChildren = el.children.length > 0 || (el.textContent || "").trim().length > 0;
+  let html = '<span class="tag">&lt;' + escapeHtml(el.nodeName) + '</span>';
+  for (const attr of el.attributes) {
+    html += ' <span class="attr">' + escapeHtml(attr.name) + '="' + escapeHtml(attr.value) + '"</span>';
+  }
+  html += '<span class="tag">&gt;</span>';
+  const directText = Array.from(el.childNodes)
+    .filter(n => n.nodeType === 3)
+    .map(n => n.textContent.trim())
+    .filter(t => t.length > 0)
+    .join(" ");
+  if (directText) html += '<span class="txt"> ' + escapeHtml(directText) + ' </span>';
+  if (el.children.length === 0) {
+    html += '<span class="tag">&lt;/' + escapeHtml(el.nodeName) + '&gt;</span>';
+    head.innerHTML = html;
+    li.appendChild(head);
+    return li;
+  }
+  html += '<span class="toggle">▾</span>';
+  head.innerHTML = html;
+  li.appendChild(head);
+  const ul = document.createElement("ul");
+  for (const child of el.children) ul.appendChild(xmlNode(child));
+  const closing = document.createElement("li");
+  closing.innerHTML = '<span class="tag">&lt;/' + escapeHtml(el.nodeName) + '&gt;</span>';
+  ul.appendChild(closing);
+  li.appendChild(ul);
+  li.classList.add("parent");
+  head.querySelector(".toggle").addEventListener("click", e => {
+    e.stopPropagation();
+    li.classList.toggle("collapsed");
+    e.target.textContent = li.classList.contains("collapsed") ? "▸" : "▾";
+  });
+  return li;
+}
+
+function jsonNode(value, key) {
+  const li = document.createElement("li");
+  const label = key !== "" ? '<span class="attr">' + escapeHtml(key) + '</span>: ' : "";
+  if (value === null) {
+    li.innerHTML = label + '<span class="null">null</span>';
+  } else if (typeof value === "object") {
+    const entries = Array.isArray(value) ? value.map((v, i) => [String(i), v]) : Object.entries(value);
+    const open = Array.isArray(value) ? "[" : "{";
+    const close = Array.isArray(value) ? "]" : "}";
+    const head = document.createElement("span");
+    head.innerHTML = label + '<span class="tag">' + open + '</span> <span class="toggle">▾</span> <span class="txt">' + entries.length + ' élément(s)</span>';
+    li.appendChild(head);
+    const ul = document.createElement("ul");
+    for (const [k, v] of entries) ul.appendChild(jsonNode(v, k));
+    const closing = document.createElement("li");
+    closing.innerHTML = '<span class="tag">' + close + '</span>';
+    ul.appendChild(closing);
+    li.appendChild(ul);
+    head.querySelector(".toggle").addEventListener("click", e => {
+      e.stopPropagation();
+      li.classList.toggle("collapsed");
+      e.target.textContent = li.classList.contains("collapsed") ? "▸" : "▾";
+    });
+  } else if (typeof value === "number") {
+    li.innerHTML = label + '<span class="num">' + value + '</span>';
+  } else if (typeof value === "boolean") {
+    li.innerHTML = label + '<span class="bool">' + value + '</span>';
+  } else {
+    li.innerHTML = label + '<span class="str">"' + escapeHtml(String(value)) + '"</span>';
+  }
+  return li;
+}
+
+function findEocd(bytes) {
+  const min = Math.max(0, bytes.length - 66000);
+  for (let i = bytes.length - 22; i >= min; i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4B && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset + i, 22);
+      return { count: dv.getUint16(10, true), offset: dv.getUint32(16, true) };
+    }
+  }
+  return null;
+}
+
+function parseZipEntries(bytes) {
+  const eocd = findEocd(bytes);
+  if (!eocd) return [];
+  const entries = [];
+  const dv = new DataView(bytes.buffer, bytes.byteOffset + eocd.offset, bytes.byteLength - eocd.offset);
+  let p = 0;
+  for (let i = 0; i < eocd.count; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const usize = dv.getUint32(p + 24, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const localOffset = dv.getUint32(p + 42, true);
+    const nameBytes = bytes.subarray(eocd.offset + p + 46, eocd.offset + p + 46 + nameLen);
+    entries.push({ name: new TextDecoder().decode(nameBytes), method, csize, usize, localOffset });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+function buildZip(bytes) {
+  const wrap = document.createElement("div");
+  const entries = parseZipEntries(bytes);
+  if (entries.length === 0) {
+    wrap.innerHTML = '<p class="err">Archive ZIP reconnue mais table des fichiers illisible.</p>';
+    return wrap;
+  }
+  const list = document.createElement("div");
+  const preview = document.createElement("pre");
+  preview.style.marginTop = "12px";
+  for (const entry of entries) {
+    const row = document.createElement("div");
+    row.className = "entry";
+    row.textContent = entry.name + "  (" + humanSize(entry.usize) + (entry.method === 0 ? ", stocké" : ", compressé") + ")";
+    row.addEventListener("click", async () => {
+      list.querySelectorAll(".entry").forEach(e => e.classList.remove("selected"));
+      row.classList.add("selected");
+      preview.textContent = "Lecture…";
+      try {
+        const data = await readZipEntry(bytes, entry);
+        const isText = data.length > 0 && data.reduce((n, b) => n + (b === 0 ? 1 : 0), 0) === 0;
+        if (isText) {
+          preview.textContent = new TextDecoder().decode(data);
+        } else {
+          preview.textContent = describeBinary(data);
+        }
+      } catch (e) {
+        preview.textContent = "Erreur de décompression : " + e.message;
+      }
+    });
+    list.appendChild(row);
+  }
+  wrap.appendChild(list);
+  wrap.appendChild(preview);
+  return wrap;
+}
+
+async function readZipEntry(bytes, entry) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset + entry.localOffset, 30);
+  if (dv.getUint32(0, true) !== 0x04034b50) throw new Error("en-tête local introuvable");
+  const nameLen = dv.getUint16(26, true);
+  const extraLen = dv.getUint16(28, true);
+  const start = entry.localOffset + 30 + nameLen + extraLen;
+  const compressed = bytes.subarray(start, start + entry.csize);
+  if (entry.method === 0) return compressed;
+  if (entry.method !== 8) throw new Error("méthode de compression non gérée (" + entry.method + ")");
+  if (typeof DecompressionStream === "undefined") throw new Error("décompression non supportée par ce navigateur");
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  const out = new Uint8Array(await new Response(stream).arrayBuffer());
+  return out;
+}
+
+function describeBinary(bytes) {
+  const known = [
+    [[0x89, 0x50, 0x4E, 0x47], "image PNG"],
+    [[0xFF, 0xD8, 0xFF], "image JPEG"],
+    [[0x47, 0x49, 0x46, 0x38], "image GIF"],
+    [[0x25, 0x50, 0x44, 0x46], "document PDF"],
+    [[0x50, 0x4B, 0x03, 0x04], "archive ZIP"],
+    [[0xD0, 0xCF, 0x11, 0xE0], "document OLE2 (ancien format Office)"],
+    [[0x4D, 0x5A], "exécutable Windows"],
+  ];
+  let desc = "données binaires";
+  for (const [sig, label] of known) {
+    if (sig.every((b, i) => bytes[i] === b)) { desc = label; break; }
+  }
+  return desc + " — " + humanSize(bytes.length) + ", signature : " +
+    Array.from(bytes.slice(0, 16)).map(b => b.toString(16).padStart(2, "0")).join(" ");
+}
+
+function buildBinarySummary(bytes) {
+  const wrap = document.createElement("div");
+  const p = document.createElement("p");
+  p.textContent = describeBinary(bytes);
+  wrap.appendChild(p);
+  wrap.appendChild(buildHex(bytes));
+  return wrap;
+}
+
+function buildHex(bytes) {
+  const pre = document.createElement("pre");
+  pre.className = "hex";
+  const limit = Math.min(bytes.length, 4096);
+  const lines = [];
+  for (let i = 0; i < limit; i += 16) {
+    const chunk = bytes.subarray(i, Math.min(i + 16, limit));
+    const hexPart = Array.from(chunk).map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
+    const asciiPart = Array.from(chunk).map(b => (b >= 32 && b < 127) ? String.fromCharCode(b) : ".").join("");
+    lines.push(i.toString(16).padStart(8, "0") + "  " + hexPart + "  " + asciiPart);
+  }
+  if (bytes.length > limit) lines.push("… (" + humanSize(bytes.length - limit) + " restants)");
+  pre.textContent = lines.join("\n");
+  return pre;
+}
+
+function formattedText() {
+  const a = current.analyze;
+  if (a.kind === "xcs") return JSON.stringify(a.parsed, null, 2);
+  if (a.kind === "xml") return serializeXml(a.parsed, 0).trimEnd();
+  if (a.kind === "json") return JSON.stringify(a.parsed, null, 2);
+  if (a.kind === "zip") return parseZipEntries(a.bytes).map(e => e.name + " (" + humanSize(e.usize) + ")").join("\n");
+  return a.text !== null ? a.text : describeBinary(a.bytes);
+}
+
+function serializeXml(el, depth) {
+  const pad = "  ".repeat(depth);
+  const attrs = Array.from(el.attributes).map(a => " " + a.name + '="' + a.value + '"').join("");
+  if (el.children.length === 0) {
+    const t = (el.textContent || "").trim();
+    return pad + "<" + el.nodeName + attrs + ">" + t + "</" + el.nodeName + ">\n";
+  }
+  let out = pad + "<" + el.nodeName + attrs + ">\n";
+  for (const child of el.children) out += serializeXml(child, depth + 1);
+  return out + pad + "</" + el.nodeName + ">\n";
+}
+
+async function copyFormatted() {
+  if (!current) return;
+  try {
+    await navigator.clipboard.writeText(formattedText());
+    flash("Copié dans le presse-papiers");
+  } catch (e) {
+    flash("Copie impossible : " + e.message);
+  }
+}
+
+function downloadFormatted() {
+  if (!current) return;
+  const a = current.analyze;
+  const ext = a.kind === "json" ? "json" : a.kind === "xml" ? "xml" : "txt";
+  const base = current.file.name.replace(/\.[^.]*$/, "");
+  const blob = new Blob([formattedText()], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = base + "-formaté." + ext;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function num(v, d) { return typeof v === "number" && isFinite(v) ? v : d; }
+
+function numToHex(n) {
+  if (typeof n !== "number" || !isFinite(n)) return "#000000";
+  return "#" + (Math.max(0, Math.min(0xFFFFFF, Math.round(n))) | 0x1000000).toString(16).slice(1);
+}
+
+function colorOf(v) {
+  if (typeof v === "string" && v.length > 0) return v;
+  if (typeof v === "number") return numToHex(v);
+  return "#000000";
+}
+
+function xcsCollectPages(data) {
+  const pages = [];
+  const canvases = Array.isArray(data.canvas) ? data.canvas : [];
+  canvases.forEach((page, pi) => {
+    const shapes = [];
+    const displays = page && Array.isArray(page.displays) ? page.displays : [];
+    displays.forEach(d => {
+      if (!d || typeof d !== "object") return;
+      if (typeof d.type === "string" && (d.dPath || d.type.toUpperCase() !== "GROUP")) shapes.push(d);
+      for (const key of Object.keys(d)) {
+        const v = d[key];
+        if (!Array.isArray(v)) continue;
+        for (const it of v) {
+          if (it && typeof it === "object" && typeof it.type === "string") shapes.push(it);
+        }
+      }
+    });
+    if (shapes.length) pages.push({ index: pi, shapes });
+  });
+  return pages;
+}
+
+function xcsItemFill(item) {
+  const wantFill = item.fill ? (item.fill.visible === true || item.isFill === true) : item.isFill === true;
+  if (!wantFill) return "none";
+  if (typeof item.fillColor === "string" && item.fillColor) return item.fillColor;
+  if (item.fill && typeof item.fill.color === "number") return numToHex(item.fill.color);
+  return "#000000";
+}
+
+function xcsItemStroke(item) {
+  const s = item.stroke || {};
+  if (s.visible === false) return "none";
+  return colorOf(item.lineColor !== undefined ? item.lineColor : s.color);
+}
+
+function xcsPathTransform(item) {
+  const tx = num(item.offsetX, null);
+  const ty = num(item.offsetY, null);
+  if (tx === null || ty === null) return null;
+  return "translate(" + tx + " " + ty + ")";
+}
+
+function xcsItemToSvg(item) {
+  const NS = "http://www.w3.org/2000/svg";
+  if (item.visible === false || item.visibleState === false) return null;
+  const x = num(item.x, num(item.offsetX, 0));
+  const y = num(item.y, num(item.offsetY, 0));
+  const w = num(item.width, 0);
+  const h = num(item.height, 0);
+  const fill = xcsItemFill(item);
+  const stroke = xcsItemStroke(item);
+  const sw = num(item.stroke && item.stroke.width, 1);
+  const angle = num(item.angle, 0);
+  const pivotX = x + w / 2;
+  const pivotY = y + h / 2;
+  const rotate = angle ? "rotate(" + angle + " " + pivotX + " " + pivotY + ")" : null;
+
+  if (typeof item.dPath === "string" && item.dPath.trim()) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", item.dPath);
+    const parts = [];
+    const tf = xcsPathTransform(item);
+    if (tf) parts.push(tf);
+    if (rotate) parts.push(rotate);
+    if (parts.length) p.setAttribute("transform", parts.join(" "));
+    p.setAttribute("fill", fill);
+    p.setAttribute("stroke", stroke);
+    p.setAttribute("stroke-width", sw);
+    p.setAttribute("fill-rule", item.fillRule || "nonzero");
+    return p;
+  }
+  const type = typeof item.type === "string" ? item.type.toUpperCase() : "";
+  if (type === "TEXT" && typeof item.text === "string") {
+    const t = document.createElementNS(NS, "text");
+    t.setAttribute("x", x);
+    t.setAttribute("y", y + Math.max(h, 12));
+    if (rotate) t.setAttribute("transform", rotate);
+    t.setAttribute("fill", fill === "none" ? "#000000" : fill);
+    t.setAttribute("font-size", Math.max(10, h));
+    t.textContent = item.text;
+    return t;
+  }
+  const r = document.createElementNS(NS, "rect");
+  r.setAttribute("x", x);
+  r.setAttribute("y", y);
+  r.setAttribute("width", Math.max(w, 8));
+  r.setAttribute("height", Math.max(h, 8));
+  if (rotate) r.setAttribute("transform", rotate);
+  r.setAttribute("fill", fill);
+  r.setAttribute("stroke", stroke === "none" ? "#cc4444" : stroke);
+  r.setAttribute("stroke-dasharray", "4 3");
+  r.setAttribute("stroke-width", 1);
+  const title = document.createElementNS(NS, "title");
+  title.textContent = "Type non rendu : " + item.type;
+  r.appendChild(title);
+  return r;
+}
+
+function buildXcs(data) {
+  const wrap = document.createElement("div");
+  const pages = xcsCollectPages(data);
+  if (!pages.length) {
+    wrap.innerHTML = '<p class="err">Fichier XCS reconnu, mais aucun élément dessinable trouvé.</p>';
+    return wrap;
+  }
+  const NS = "http://www.w3.org/2000/svg";
+  pages.forEach(page => {
+    const section = document.createElement("div");
+    section.className = "canvas-page";
+    const title = document.createElement("h3");
+    title.textContent = "Plan " + (page.index + 1) + " — " + page.shapes.length + " élément(s)";
+    section.appendChild(title);
+    const zoombar = document.createElement("div");
+    zoombar.className = "zoombar";
+    const btnOut = document.createElement("button");
+    btnOut.textContent = "− Zoom";
+    const btnIn = document.createElement("button");
+    btnIn.textContent = "+ Zoom";
+    const btnFit = document.createElement("button");
+    btnFit.textContent = "Ajuster";
+    zoombar.append(btnOut, btnIn, btnFit);
+    section.appendChild(zoombar);
+    const svgwrap = document.createElement("div");
+    svgwrap.className = "svgwrap";
+    const svg = document.createElementNS(NS, "svg");
+    svgwrap.appendChild(svg);
+    section.appendChild(svgwrap);
+    wrap.appendChild(section);
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const frag = document.createDocumentFragment();
+    const sorted = page.shapes.slice().sort((a, b) => num(a.zOrder, 0) - num(b.zOrder, 0));
+    for (const item of sorted) {
+      const el = xcsItemToSvg(item);
+      if (!el) continue;
+      frag.appendChild(el);
+      const x = num(item.x, num(item.offsetX, 0));
+      const y = num(item.y, num(item.offsetY, 0));
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + Math.max(num(item.width, 0), 10));
+      maxY = Math.max(maxY, y + Math.max(num(item.height, 0), 10));
+    }
+    if (minX === Infinity) { minX = 0; minY = 0; maxX = 100; maxY = 100; }
+    const pad = 10;
+    const fit = { x: minX - pad, y: minY - pad, w: (maxX - minX) + pad * 2, h: (maxY - minY) + pad * 2 };
+    let vb = { x: fit.x, y: fit.y, w: fit.w, h: fit.h };
+    const applyVB = () => svg.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+    const bg = document.createElementNS(NS, "rect");
+    bg.setAttribute("x", fit.x);
+    bg.setAttribute("y", fit.y);
+    bg.setAttribute("width", fit.w);
+    bg.setAttribute("height", fit.h);
+    bg.setAttribute("fill", "#ffffff");
+    svg.appendChild(bg);
+    svg.appendChild(frag);
+    applyVB();
+
+    const zoom = f => {
+      const cx = vb.x + vb.w / 2;
+      const cy = vb.y + vb.h / 2;
+      vb.w *= f;
+      vb.h *= f;
+      vb.x = cx - vb.w / 2;
+      vb.y = cy - vb.h / 2;
+      applyVB();
+    };
+    btnIn.addEventListener("click", () => zoom(0.8));
+    btnOut.addEventListener("click", () => zoom(1.25));
+    btnFit.addEventListener("click", () => { vb = { x: fit.x, y: fit.y, w: fit.w, h: fit.h }; applyVB(); });
+
+    let drag = null;
+    svgwrap.addEventListener("pointerdown", e => {
+      drag = { px: e.clientX, py: e.clientY, vx: vb.x, vy: vb.y };
+      svgwrap.classList.add("dragging");
+      svgwrap.setPointerCapture(e.pointerId);
+    });
+    svgwrap.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const k = vb.w / Math.max(svgwrap.clientWidth, 1);
+      vb.x = drag.vx - (e.clientX - drag.px) * k;
+      vb.y = drag.vy - (e.clientY - drag.py) * k;
+      applyVB();
+    });
+    const endDrag = () => { drag = null; svgwrap.classList.remove("dragging"); };
+    svgwrap.addEventListener("pointerup", endDrag);
+    svgwrap.addEventListener("pointercancel", endDrag);
+  });
+  return wrap;
+}
+
+function flash(msg) {
+  const el = document.createElement("div");
+  el.textContent = msg;
+  el.style.cssText = "position:fixed;bottom:20px;right:20px;background:var(--panel2);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;font-size:13px;";
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2200);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+</script>
+</body>
+</html>
